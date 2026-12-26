@@ -14,7 +14,7 @@ public class ParseMatchFunction
 
     [Function("ParseMatch")]
     public async Task RunAsync(
-        [BlobTrigger("raw/matches/{matchId}/details.json", Connection = "HandballStorageConnection")] string blobContent,
+        [BlobTrigger("raw/matches/{matchId}/details.json", Source = PipelineBlobTrigger.Source, Connection = "HandballStorageConnection")] string blobContent,
         string matchId,
         FunctionContext context)
     {

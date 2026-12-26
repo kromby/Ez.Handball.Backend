@@ -171,3 +171,41 @@ without a refund):
      this row. Check the team's `GameBudgets` balance and add X by hand if it's missing.
    - "updating the price paid failed": check the row's `PricePaidAmount`. If it already shows
      the new price, credit the amount by hand; otherwise re-run.
+
+## Event Grid blob triggers
+
+`FetchMatchDetails`, `ParseMatch` and `ParsePlayers` run in Azure only when Event Grid tells them a
+blob was written, so each needs a subscription on the `ezsthandball` storage account. Without them
+`POST /api/sync` still reports success, but nothing after the match list is fetched or parsed.
+
+Deploy the ingestion app first: creating a subscription calls the function to validate it. One-time
+setup, and again if the function app or its `blobs_extension` key is recreated:
+
+```bash
+RG=ez-rg-handball; APP=ez-handball-ingestion; TOPIC=ezsthandball-events
+az provider register --namespace Microsoft.EventGrid --wait
+az eventgrid system-topic create -g $RG -n $TOPIC --location westeurope \
+  --topic-type Microsoft.Storage.StorageAccounts \
+  --source "$(az storage account show -g $RG -n ezsthandball --query id -o tsv)"
+
+KEY=$(az functionapp keys list -g $RG -n $APP --query systemKeys.blobs_extension -o tsv)
+subscribe() {  # <function> <path prefix in raw/> <path suffix> [extra filter args]
+  local fn=$1 prefix=$2 suffix=$3; shift 3
+  az eventgrid system-topic event-subscription create -g $RG --system-topic-name $TOPIC -n "$fn" \
+    --endpoint-type webhook \
+    --endpoint "https://$APP.azurewebsites.net/runtime/webhooks/blobs?functionName=Host.Functions.$fn&code=$KEY" \
+    --included-event-types Microsoft.Storage.BlobCreated \
+    --subject-begins-with "/blobServices/default/containers/raw/blobs/$prefix" \
+    --subject-ends-with "$suffix" "$@" --query provisioningState -o tsv
+}
+subscribe FetchMatchDetails tournaments/ /matches.json
+subscribe ParseMatch matches/ /details.json
+subscribe ParsePlayers matches/ .json --advanced-filter subject StringContains /players-
+```
+
+To verify, stop any local ingestion host that points at production storage, run `POST /api/sync`,
+and check that all three functions appear in the `requests` table in Application Insights.
+
+A player file can be parsed before its match row exists. `ParsePlayers` then throws and is retried up
+to 5 times. If it still fails, the message lands in the `webjobs-blobtrigger-poison` queue; run
+`POST /api/reparse?matchId={id}` to recover.
