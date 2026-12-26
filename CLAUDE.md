@@ -49,7 +49,10 @@ curl -X POST "http://localhost:7071/api/reparse?matchId=103414"
 
 ### Event-Driven Pipeline
 
-The pipeline is fully driven by blob triggers — no polling:
+The pipeline is fully driven by blob triggers. In Azure they fire from Event Grid subscriptions on
+the storage account (Flex Consumption supports no other source); Debug builds poll the container,
+because Azurite can't emit events. `PipelineBlobTrigger.Source` makes the switch. A new blob trigger
+needs both that source and its own subscription (see `docs/runbook.md`):
 
 ```
 POST /api/sync
